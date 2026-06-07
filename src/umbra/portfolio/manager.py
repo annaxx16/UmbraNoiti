@@ -12,7 +12,7 @@ Cambios vs v1:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import desc, func, select
@@ -68,31 +68,11 @@ class PortfolioSnapshot:
 # ---------------------------------------------------------------------------
 
 
-async def _current_mid_yes(
-    session: AsyncSession, market_id: str
-) -> float | None:
-    # 1) Si hay outcome resuelto, el mid efectivo es 0 o 1
-    outcome = (
-        await session.execute(select(Outcome).where(Outcome.market_id == market_id))
-    ).scalar_one_or_none()
-    if outcome is not None:
-        return 1.0 if outcome.yes_outcome else 0.0
+def _side_current_price(side: str, mid_yes: float) -> float:
+    return mid_yes if side == "BUY_YES" else (1 - mid_yes)
 
-    cached = await get_book(market_id)
-    if cached is not None and cached.best_bid is not None and cached.best_ask is not None:
-        return (cached.best_bid + cached.best_ask) / 2.0
-    if cached is not None and cached.last_trade_price is not None:
-        return cached.last_trade_price
 
-    stmt = (
-        select(BookSnapshot)
-        .where(BookSnapshot.market_id == market_id)
-        .order_by(desc(BookSnapshot.ts))
-        .limit(1)
-    )
-    snap = (await session.execute(stmt)).scalar_one_or_none()
-    if snap is None:
-        return None
+def _mid_from_snapshot(snap: BookSnapshot) -> float | None:
     if snap.best_bid is not None and snap.best_ask is not None:
         return float((snap.best_bid + snap.best_ask) / 2)
     if snap.last_trade_price is not None:
@@ -100,8 +80,36 @@ async def _current_mid_yes(
     return None
 
 
-def _side_current_price(side: str, mid_yes: float) -> float:
-    return mid_yes if side == "BUY_YES" else (1 - mid_yes)
+async def _bulk_outcomes(
+    session: AsyncSession, market_ids: list[str]
+) -> dict[str, bool]:
+    """{market_id: yes_outcome} para los mercados resueltos del set. 1 query."""
+    if not market_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(Outcome.market_id, Outcome.yes_outcome).where(
+                Outcome.market_id.in_(market_ids)
+            )
+        )
+    ).all()
+    return dict(rows)
+
+
+async def _bulk_latest_books(
+    session: AsyncSession, market_ids: list[str]
+) -> dict[str, BookSnapshot]:
+    """Último BookSnapshot por mercado en 1 query (DISTINCT ON de Postgres)."""
+    if not market_ids:
+        return {}
+    stmt = (
+        select(BookSnapshot)
+        .where(BookSnapshot.market_id.in_(market_ids))
+        .distinct(BookSnapshot.market_id)
+        .order_by(BookSnapshot.market_id, desc(BookSnapshot.ts))
+    )
+    rows = (await session.execute(stmt)).scalars().all()
+    return {snap.market_id: snap for snap in rows}
 
 
 # ---------------------------------------------------------------------------
@@ -117,16 +125,33 @@ async def position_views(
         stmt = stmt.where(PaperPosition.status == "open", PaperPosition.shares > 0)
     rows = (await session.execute(stmt)).scalars().all()
 
-    now = datetime.now(timezone.utc)
+    # Bulk-prefetch: 2 queries para todo el set en vez de ~2 por posición.
+    market_ids = list({p.market_id for p in rows})
+    outcomes_map = await _bulk_outcomes(session, market_ids)
+    books_map = await _bulk_latest_books(session, market_ids)
+
+    async def _mid_for(market_id: str) -> float | None:
+        # Prioridad: outcome resuelto (0/1) > cache Redis (más fresco) > DB.
+        if market_id in outcomes_map:
+            return 1.0 if outcomes_map[market_id] else 0.0
+        cached = await get_book(market_id)
+        if cached is not None and cached.best_bid is not None and cached.best_ask is not None:
+            return (cached.best_bid + cached.best_ask) / 2.0
+        if cached is not None and cached.last_trade_price is not None:
+            return cached.last_trade_price
+        snap = books_map.get(market_id)
+        return _mid_from_snapshot(snap) if snap is not None else None
+
+    now = datetime.now(UTC)
     views: list[PositionView] = []
     for p in rows:
-        mid = await _current_mid_yes(session, p.market_id)
+        mid = await _mid_for(p.market_id)
         cur_price = _side_current_price(p.side, mid) if mid is not None else None
         cur_value = float(p.shares) * cur_price if cur_price is not None else None
         cost = float(p.total_cost_usd)
         pnl = (cur_value - cost) if cur_value is not None else None
         pct = (pnl / cost) if (pnl is not None and cost > 0) else None
-        opened_at = p.opened_at if p.opened_at.tzinfo else p.opened_at.replace(tzinfo=timezone.utc)
+        opened_at = p.opened_at if p.opened_at.tzinfo else p.opened_at.replace(tzinfo=UTC)
         age_h = (now - opened_at).total_seconds() / 3600.0
         views.append(
             PositionView(
@@ -191,7 +216,7 @@ async def portfolio_snapshot(session: AsyncSession) -> PortfolioSnapshot:
     drawdown_pct = (equity - peak) / peak if peak > 0 else 0.0
 
     return PortfolioSnapshot(
-        ts=datetime.now(timezone.utc),
+        ts=datetime.now(UTC),
         cash_usd=cash,
         positions_value_usd=positions_value,
         equity_usd=equity,
@@ -228,7 +253,7 @@ async def equity_curve(
     session: AsyncSession,
     lookback_hours: int = 24,
 ) -> list[EquityPoint]:
-    since = datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
+    since = datetime.now(UTC) - timedelta(hours=lookback_hours)
     rows = (
         await session.execute(
             select(EquitySnapshot)

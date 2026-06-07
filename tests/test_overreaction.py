@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from umbra.edges.overreaction import detect
 from umbra.features.calculator import SnapshotInput
 
-BASE = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+BASE = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
 
 
 def _stable_then_spike(price_stable: float, price_spike: float, n_stable: int = 12):

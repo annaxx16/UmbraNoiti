@@ -38,7 +38,7 @@ class GammaClient:
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    async def __aenter__(self) -> "GammaClient":
+    async def __aenter__(self) -> GammaClient:
         return self
 
     async def __aexit__(self, *exc: object) -> None:
@@ -116,6 +116,32 @@ class GammaClient:
             if len(page) < page_size:
                 return
             offset += page_size
+
+    async def get_markets_by_condition_ids(
+        self, condition_ids: list[str], chunk_size: int = 50
+    ) -> dict[str, GammaMarket]:
+        """Descarga varios mercados en una sola llamada por chunk.
+
+        Gamma acepta el parámetro `condition_ids` repetido (array). Devuelve un
+        dict {condition_id: GammaMarket}. Los IDs que no vuelvan simplemente no
+        aparecen en el dict — el caller puede hacer fallback individual.
+        """
+        out: dict[str, GammaMarket] = {}
+        for i in range(0, len(condition_ids), chunk_size):
+            chunk = condition_ids[i : i + chunk_size]
+            data = await self._get(
+                "/markets", params={"condition_ids": chunk, "limit": len(chunk)}
+            )
+            if not isinstance(data, list):
+                log.warning("gamma.unexpected_response", got_type=type(data).__name__)
+                continue
+            for raw in data:
+                try:
+                    m = GammaMarket.model_validate(raw)
+                    out[m.condition_id] = m
+                except Exception as exc:
+                    log.warning("gamma.parse_failed", error=repr(exc))
+        return out
 
     async def get_market_by_condition_id(self, condition_id: str) -> GammaMarket | None:
         data = await self._get("/markets", params={"condition_ids": condition_id})

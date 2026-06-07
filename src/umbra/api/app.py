@@ -1,8 +1,8 @@
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,13 +10,14 @@ from umbra import __version__
 from umbra.cache.book_cache import get_book as cache_get_book
 from umbra.cache.redis_client import dispose as redis_dispose
 from umbra.config import settings
-from umbra.db.models import BookSnapshot, Market, MarketActive, PaperFill, PaperPosition, Signal
+from umbra.db.models import BookSnapshot, Market, MarketActive, PaperFill, Signal
+from umbra.db.session import dispose as db_dispose
+from umbra.db.session import get_session
 from umbra.engine.exit_engine import flatten_all
-from umbra.portfolio.manager import portfolio_snapshot, position_views, equity_curve
-from umbra.db.session import dispose as db_dispose, get_session
 from umbra.features.calculator import calculate_features
 from umbra.features.loader import load_snapshots
 from umbra.logging import configure_logging, get_logger
+from umbra.portfolio.manager import equity_curve, portfolio_snapshot, position_views
 from umbra.risk.engine import is_halted, set_halt
 from umbra.scheduler.background import BackgroundTasks
 from umbra.ta.levels import classify_levels
@@ -43,6 +44,18 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="umbraNocti", version=__version__, lifespan=lifespan)
+
+
+async def require_admin(x_admin_token: str | None = Header(default=None)) -> None:
+    """Gate fail-closed para /admin/*: exige X-Admin-Token == settings.admin_token.
+
+    Si `admin_token` no está configurado, se rechaza todo (503): preferimos
+    inutilizar el panel admin antes que dejarlo abierto.
+    """
+    if not settings.admin_token:
+        raise HTTPException(status_code=503, detail="admin disabled: set ADMIN_TOKEN")
+    if x_admin_token != settings.admin_token:
+        raise HTTPException(status_code=403, detail="invalid admin token")
 
 
 @app.get("/health")
@@ -113,9 +126,9 @@ async def market_features(
     as_of: datetime | None = Query(default=None),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
-    as_of_resolved = as_of or datetime.now(timezone.utc)
+    as_of_resolved = as_of or datetime.now(UTC)
     if as_of_resolved.tzinfo is None:
-        as_of_resolved = as_of_resolved.replace(tzinfo=timezone.utc)
+        as_of_resolved = as_of_resolved.replace(tzinfo=UTC)
 
     market = (
         await session.execute(select(Market).where(Market.condition_id == condition_id))
@@ -365,10 +378,10 @@ async def market_candles(
         "levels": {
             "last_close": levels.last_close,
             "supports": [
-                {"price": l.price, "touches": l.touches} for l in levels.supports[:5]
+                {"price": lv.price, "touches": lv.touches} for lv in levels.supports[:5]
             ],
             "resistances": [
-                {"price": l.price, "touches": l.touches} for l in levels.resistances[:5]
+                {"price": lv.price, "touches": lv.touches} for lv in levels.resistances[:5]
             ],
             "nearest_support": (
                 {"price": levels.nearest_support.price, "touches": levels.nearest_support.touches}
@@ -455,6 +468,7 @@ async def fills(
 @app.post("/admin/halt")
 async def admin_halt(
     session: AsyncSession = Depends(get_session),
+    _: None = Depends(require_admin),
 ) -> dict[str, Any]:
     """Halt = bloquea nuevas señales Y cierra TODAS las posiciones abiertas."""
     await set_halt(True)
@@ -464,7 +478,7 @@ async def admin_halt(
 
 
 @app.post("/admin/resume")
-async def admin_resume() -> dict[str, str]:
+async def admin_resume(_: None = Depends(require_admin)) -> dict[str, str]:
     await set_halt(False)
     return {"status": "resumed"}
 
@@ -472,6 +486,7 @@ async def admin_resume() -> dict[str, str]:
 @app.post("/admin/flatten")
 async def admin_flatten(
     session: AsyncSession = Depends(get_session),
+    _: None = Depends(require_admin),
 ) -> dict[str, Any]:
     """Flatten manual sin activar halt — útil para pruebas."""
     n = await flatten_all(session, reason="admin_flatten")

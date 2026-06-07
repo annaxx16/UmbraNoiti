@@ -5,8 +5,7 @@ Llamado por el poller después de cada snapshot.
 
 from __future__ import annotations
 
-import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from umbra.cache.redis_client import get_redis
 from umbra.config import settings
 from umbra.db.models import Signal
-from umbra.edges.overreaction import EdgeOutput, detect as detect_overreaction
+from umbra.edges.overreaction import detect as detect_overreaction
 from umbra.engine.probability import compute_p_fair
 from umbra.execution.paper import execute_signal as paper_execute
 from umbra.features.loader import load_snapshots
@@ -43,7 +42,7 @@ async def _emit_to_stream(signal_dict: dict) -> None:
 async def evaluate_market(
     session: AsyncSession, condition_id: str
 ) -> Signal | None:
-    as_of = datetime.now(timezone.utc)
+    as_of = datetime.now(UTC)
     snapshots = await load_snapshots(session, condition_id, as_of)
 
     edge = detect_overreaction(snapshots, as_of)

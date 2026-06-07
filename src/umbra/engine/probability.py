@@ -10,8 +10,13 @@ from umbra.edges.overreaction import EdgeOutput
 
 
 def compute_p_fair(edge: EdgeOutput) -> float:
-    """Retorna probabilidad justa de que el contrato (lado YES) se resuelva 1."""
-    # Si el side es BUY_NO, queremos comprar NO: p_no = 1 - fair_price del edge
-    # Pero el edge.fair_price es siempre la EMA del mid_price (lado YES).
-    # Devolvemos siempre la prob del lado YES; el risk engine la interpreta.
-    return float(edge.fair_price)
+    """Retorna probabilidad justa de que el contrato (lado YES) se resuelva 1.
+
+    PASSTHROUGH (v1): p_fair = EMA del mid (lado YES). NO está calibrada —
+    el sizer la usa como insumo de Kelly. La calibración bayesiana sobre
+    outcomes resueltos es trabajo de la v2 (ver GAP-01 en RESTRUCTURE_PLAN).
+
+    Clamp a (0.001, 0.999): una probabilidad en {0, 1} haría que Kelly trate
+    la apuesta como certeza y dimensione sin tope racional.
+    """
+    return min(0.999, max(0.001, float(edge.fair_price)))

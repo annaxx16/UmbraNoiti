@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -19,13 +19,11 @@ from umbra.db.models import (
 )
 from umbra.db.session import get_sessionmaker
 from umbra.engine.exit_engine import (
-    decide_exit_for,
     evaluate_and_execute_exits,
     flatten_all,
 )
-from umbra.engine.orchestrator import evaluate_market
 from umbra.execution.paper import execute_close
-from umbra.portfolio.manager import persist_equity_snapshot, portfolio_snapshot
+from umbra.portfolio.manager import persist_equity_snapshot
 from umbra.risk.engine import check as risk_check
 from umbra.risk.sizer import SizingResult
 
@@ -43,14 +41,14 @@ async def _seed_market(session, cid: str) -> None:
             question=f"Test {cid[-12:]}",
             clob_token_ids=["t1", "t2"],
             outcomes=["Yes", "No"],
-            end_date=datetime.now(timezone.utc) + timedelta(days=7),
+            end_date=datetime.now(UTC) + timedelta(days=7),
         )
     )
 
 
 async def _seed_snapshots_flat(session, cid: str, base: float, n: int = 12) -> None:
     """N snapshots planos alrededor de `base` (sin spike)."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     noise = [0, 0.001, -0.001, 0.002, -0.002, 0.001, -0.001, 0, 0.002, -0.001, 0.001, 0]
     for i in range(n):
         p = base + noise[i % len(noise)]
@@ -207,7 +205,7 @@ async def test_exit_engine_triggers_stop_loss():
         # Snapshot reciente que implica mid_yes=0.30 → side BUY_NO price=0.70 favorable
         # Para forzar pérdida en BUY_NO: hacer que el current price del NO sea bajo.
         # avg_entry=0.70 → si mid_yes=0.85 → no_price=0.15 → pnl_pct = (15-70)/70 ≈ -78%
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         session.add(
             BookSnapshot(
                 market_id=cid,
@@ -268,7 +266,7 @@ async def test_exit_engine_triggers_time_stop():
     async with sm() as session:
         await _cleanup(session, cid)
         await _seed_market(session, cid)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         session.add(
             BookSnapshot(
                 market_id=cid,
@@ -322,7 +320,7 @@ async def test_exit_engine_triggers_take_profit():
     async with sm() as session:
         await _cleanup(session, cid)
         await _seed_market(session, cid)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         # BUY_YES avg=0.40, mid=0.55 → side_price=0.55 → pnl_pct ≈ +37% > 25%
         session.add(
             BookSnapshot(
@@ -382,7 +380,7 @@ async def test_exit_engine_closes_resolved_market():
     async with sm() as session:
         await _cleanup(session, cid)
         await _seed_market(session, cid)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         # Outcome YES=True. BUY_NO pierde todo.
         session.add(
             Outcome(
@@ -446,7 +444,7 @@ async def test_flatten_all_closes_every_open_position():
         await _cleanup(session, cid_b)
         await _seed_market(session, cid_a)
         await _seed_market(session, cid_b)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         for cid in (cid_a, cid_b):
             session.add(
                 BookSnapshot(

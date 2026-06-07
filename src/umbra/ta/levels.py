@@ -101,12 +101,12 @@ def classify_levels(
     last_close = bars[-1].close
     all_levels = detect_levels(bars, window, tolerance, min_touches)
     supports = sorted(
-        (Level(l.price, l.touches, "support") for l in all_levels if l.price < last_close),
-        key=lambda l: -l.price,  # más cercanos primero (desc)
+        (Level(lv.price, lv.touches, "support") for lv in all_levels if lv.price < last_close),
+        key=lambda lv: -lv.price,  # más cercanos primero (desc)
     )
     resistances = sorted(
-        (Level(l.price, l.touches, "resistance") for l in all_levels if l.price > last_close),
-        key=lambda l: l.price,  # más cercanos primero (asc)
+        (Level(lv.price, lv.touches, "resistance") for lv in all_levels if lv.price > last_close),
+        key=lambda lv: lv.price,  # más cercanos primero (asc)
     )
     return LevelsView(
         last_close=last_close,

@@ -54,10 +54,25 @@ async def _wipe_synthetic_test_state():
             )
             await session.commit()
 
-    await _purge()
+    # Tolerante a entornos sin Postgres/Redis: los tests de lógica pura
+    # (sizer, overreaction, slippage, features, leakage) no tocan la DB y deben
+    # poder correr offline. Si la limpieza falla por falta de infra, la saltamos;
+    # los tests de integración fallarán por su cuenta con un error claro.
+    db_ok = True
+    try:
+        await _purge()
+    except Exception:
+        db_ok = False
     try:
         yield
     finally:
-        await _purge()
-        # Cerrar el cliente Redis atado a este loop antes de que pytest lo destruya
-        await redis_dispose()
+        if db_ok:
+            try:
+                await _purge()
+            except Exception:
+                pass
+        try:
+            # Cerrar el cliente Redis atado a este loop antes de que pytest lo destruya
+            await redis_dispose()
+        except Exception:
+            pass

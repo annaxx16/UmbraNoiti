@@ -7,7 +7,7 @@ Idempotente — corre en loop con scanner_loop().
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import delete, select
@@ -47,8 +47,8 @@ async def _upsert_market(session, m: GammaMarket) -> None:
             outcomes=m.outcomes,
             end_date=m.end_date,
             start_date=m.start_date,
-            first_seen_at=datetime.now(timezone.utc),
-            last_seen_at=datetime.now(timezone.utc),
+            first_seen_at=datetime.now(UTC),
+            last_seen_at=datetime.now(UTC),
         )
         .on_conflict_do_update(
             index_elements=["condition_id"],
@@ -58,7 +58,7 @@ async def _upsert_market(session, m: GammaMarket) -> None:
                 "clob_token_ids": m.clob_token_ids,
                 "outcomes": m.outcomes,
                 "end_date": m.end_date,
-                "last_seen_at": datetime.now(timezone.utc),
+                "last_seen_at": datetime.now(UTC),
             },
         )
     )
@@ -91,7 +91,7 @@ async def scan_once() -> int:
                     rank=rank,
                     liquidity_num=Decimal(str(m.liquidity_num or 0)),
                     volume_24hr=Decimal(str(m.volume_24hr or 0)),
-                    selected_at=datetime.now(timezone.utc),
+                    selected_at=datetime.now(UTC),
                 )
             )
         await session.commit()
@@ -114,5 +114,5 @@ async def scanner_loop(stop_event: asyncio.Event) -> None:
             await asyncio.wait_for(
                 stop_event.wait(), timeout=settings.universe_scan_interval_sec
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             continue

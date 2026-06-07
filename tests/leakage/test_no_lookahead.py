@@ -6,19 +6,18 @@ Si fallan: el modelo va a "predecir" usando el futuro y los backtests serán men
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from umbra.features.calculator import (
-    FeatureSet,
     SnapshotInput,
     calculate_features,
 )
 
 
 def _snap(seconds_ago: int, bid: float, ask: float, vol_24h: float = 1000.0):
-    base = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
     return SnapshotInput(
         ts=base - timedelta(seconds=seconds_ago),
         best_bid=bid,
@@ -29,7 +28,7 @@ def _snap(seconds_ago: int, bid: float, ask: float, vol_24h: float = 1000.0):
     )
 
 
-BASE_TS = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+BASE_TS = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
 
 
 def test_future_snapshots_are_ignored():

@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from umbra.config import settings
+from umbra.edges.common import ema as _ema
+from umbra.edges.common import mid as _mid
 from umbra.features.calculator import SnapshotInput
 
 
@@ -31,40 +33,50 @@ class EdgeOutput:
     as_of: datetime
 
 
-def _mid(s: SnapshotInput) -> float | None:
-    if s.best_bid is None or s.best_ask is None:
-        return s.last_trade_price
-    return (s.best_bid + s.best_ask) / 2.0
+def detect(
+    snapshots: list[SnapshotInput],
+    as_of: datetime,
+    *,
+    sigma_threshold: float | None = None,
+    ema_alpha: float | None = None,
+    min_snapshots: int | None = None,
+) -> EdgeOutput | None:
+    """Detecta overreaction.
 
+    Los parámetros opcionales permiten al backtester barrer hiperparámetros
+    (análisis de sensibilidad) sin tocar `settings`. Si se omiten, usan los
+    valores de configuración — comportamiento idéntico al de producción.
+    """
+    sigma_threshold = (
+        sigma_threshold if sigma_threshold is not None
+        else settings.overreaction_sigma_threshold
+    )
+    ema_alpha = ema_alpha if ema_alpha is not None else settings.ema_alpha
+    min_snapshots = (
+        min_snapshots if min_snapshots is not None
+        else settings.overreaction_min_snapshots
+    )
 
-def _ema(values: list[float], alpha: float) -> float:
-    e = values[0]
-    for v in values[1:]:
-        e = alpha * v + (1 - alpha) * e
-    return e
-
-
-def detect(snapshots: list[SnapshotInput], as_of: datetime) -> EdgeOutput | None:
     history = sorted(
         (s for s in snapshots if s.ts <= as_of), key=lambda s: s.ts
     )
 
     mids = [m for m in (_mid(s) for s in history) if m is not None]
-    if len(mids) < settings.overreaction_min_snapshots:
+    if len(mids) < min_snapshots:
         return None
 
     market_price = mids[-1]
     # EMA computada sobre el historial SIN incluir el punto actual,
     # para que el "fair" represente la tendencia previa a la decisión.
     history_without_current = mids[:-1]
-    if len(history_without_current) < settings.overreaction_min_snapshots:
+    if len(history_without_current) < min_snapshots:
         return None
-    fair_price = _ema(history_without_current, settings.ema_alpha)
+    fair_price = _ema(history_without_current, ema_alpha)
 
     # Std del ruido base: los últimos N puntos ANTES del actual.
     # Si incluyésemos market_price, su propia magnitud inflaría el std
     # y enmascararía la overreaction.
-    recent = history_without_current[-settings.overreaction_min_snapshots :]
+    recent = history_without_current[-min_snapshots:]
     try:
         recent_std = statistics.stdev(recent)
     except statistics.StatisticsError:
@@ -73,7 +85,7 @@ def detect(snapshots: list[SnapshotInput], as_of: datetime) -> EdgeOutput | None
         return None
 
     sigma = (market_price - fair_price) / recent_std
-    if abs(sigma) < settings.overreaction_sigma_threshold:
+    if abs(sigma) < sigma_threshold:
         return None
 
     if not (0.01 <= market_price <= 0.99):

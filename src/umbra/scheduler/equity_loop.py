@@ -38,5 +38,5 @@ async def equity_loop(stop_event: asyncio.Event) -> None:
             await asyncio.wait_for(
                 stop_event.wait(), timeout=settings.equity_snapshot_interval_sec
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             continue

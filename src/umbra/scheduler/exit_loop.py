@@ -37,5 +37,5 @@ async def exit_loop(stop_event: asyncio.Event) -> None:
             log.error("exit_loop.tick_failed", error=repr(exc))
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=settings.exit_loop_interval_sec)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             continue

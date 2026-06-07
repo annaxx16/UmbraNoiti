@@ -50,7 +50,7 @@ class Market(Base):
         DateTime(timezone=True), server_default=func.now()
     )
 
-    snapshots: Mapped[list["BookSnapshot"]] = relationship(
+    snapshots: Mapped[list[BookSnapshot]] = relationship(
         back_populates="market", cascade="all, delete-orphan"
     )
 

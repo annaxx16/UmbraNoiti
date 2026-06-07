@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     log_level: str = Field(default="INFO")
     mode: Literal["sim", "paper", "live"] = Field(default="sim")
 
+    # Admin API: token requerido para /admin/*. Si queda vacío, los endpoints
+    # admin se rechazan (fail-closed) — nadie puede flatten/halt sin configurarlo.
+    admin_token: str = Field(default="")
+
     # Polymarket
     polymarket_gamma_url: str = Field(default="https://gamma-api.polymarket.com")
 

@@ -23,7 +23,8 @@ if sys.platform == "win32":
 
 from sqlalchemy import func, select, text  # noqa: E402
 
-from umbra.cache.redis_client import dispose as redis_dispose, get_redis  # noqa: E402
+from umbra.cache.redis_client import dispose as redis_dispose  # noqa: E402
+from umbra.cache.redis_client import get_redis
 from umbra.db.models import (  # noqa: E402
     BookSnapshot,
     EquitySnapshot,
@@ -35,7 +36,8 @@ from umbra.db.models import (  # noqa: E402
     PaperPosition,
     Signal,
 )
-from umbra.db.session import dispose as db_dispose, get_sessionmaker  # noqa: E402
+from umbra.db.session import dispose as db_dispose  # noqa: E402
+from umbra.db.session import get_sessionmaker
 from umbra.portfolio.manager import portfolio_snapshot  # noqa: E402
 from umbra.risk.engine import KILL_SWITCH_KEY  # noqa: E402
 

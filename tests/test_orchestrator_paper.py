@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -44,7 +44,7 @@ async def test_signal_aceptada_genera_paper_fill_y_posicion():
         )
 
         noise = [0, 0.001, -0.001, 0.002, -0.002, 0.001, -0.001, 0, 0.002, -0.001, 0.001, 0]
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         for i, n in enumerate(noise):
             p = 0.30 + n
             session.add(

@@ -15,7 +15,7 @@ persiste por bar para que el dashboard pueda colorear barras de baja confianza.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -59,11 +59,11 @@ def interval_seconds(interval: str) -> int:
 def bucket_start(ts: datetime, interval: str) -> datetime:
     """Trunca `ts` al inicio del bucket alineado a UTC."""
     if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=timezone.utc)
+        ts = ts.replace(tzinfo=UTC)
     secs = interval_seconds(interval)
     unix = int(ts.timestamp())
     bucket_unix = unix - (unix % secs)
-    return datetime.fromtimestamp(bucket_unix, tz=timezone.utc)
+    return datetime.fromtimestamp(bucket_unix, tz=UTC)
 
 
 def _snap_mid(snap: BookSnapshot) -> float | None:
@@ -91,7 +91,7 @@ async def aggregate_bars(
     Si `include_open_bucket=True` también incluye el bucket vivo (último, no cerrado).
     Útil para la UI; el job de persistencia debe usar False.
     """
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     current_bucket = bucket_start(now, interval)
     secs = interval_seconds(interval)
     window_start = current_bucket - timedelta(seconds=secs * n_buckets_back)
@@ -120,7 +120,7 @@ async def aggregate_bars(
     grouped: dict[datetime, list[BookSnapshot]] = {}
     for s in snaps:
         if s.ts.tzinfo is None:
-            ts = s.ts.replace(tzinfo=timezone.utc)
+            ts = s.ts.replace(tzinfo=UTC)
         else:
             ts = s.ts
         b = bucket_start(ts, interval)

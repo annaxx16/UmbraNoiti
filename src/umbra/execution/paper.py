@@ -14,7 +14,7 @@ mercados). Si tu mercado tiene fees > 0, set fee_bps en config.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -220,7 +220,7 @@ async def execute_signal(
         return None
 
     fees = notional * (settings.fee_bps / 10_000.0)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     fill = PaperFill(
         ts=now,
@@ -280,8 +280,16 @@ async def execute_close(
     fraction: float = 1.0,
     reason: str = "unspecified",
     mode: str | None = None,
+    at_resolution: bool = False,
 ) -> FillResult | None:
-    """CLOSE parcial o total. `fraction` en (0, 1]."""
+    """CLOSE parcial o total. `fraction` en (0, 1].
+
+    `at_resolution=True` liquida contra un mercado YA RESUELTO: el contrato vale
+    exactamente 1.0 o 0.0, no hay book contra el que cruzar, así que NO se aplica
+    slippage ni el clamp [0.001, 0.999]. Esto evita el sesgo de subestimar las
+    ganancias resueltas (que nunca cobraban el $1 completo) y de no llevar las
+    pérdidas a $0.
+    """
     if position.shares <= 0 or position.status == "closed":
         return None
     fraction = max(0.0, min(1.0, fraction))
@@ -292,24 +300,29 @@ async def execute_close(
     if shares_to_close <= 0:
         return None
 
-    # Notional teórico ANTES de slippage, para feed al modelo
+    # Precio teórico por share según el lado.
     if position.side == "BUY_YES":
-        theoretical_per_share = current_mid_yes
+        side_value = current_mid_yes
     elif position.side == "BUY_NO":
-        theoretical_per_share = 1 - current_mid_yes
+        side_value = 1 - current_mid_yes
     else:
         return None
-    theoretical_per_share = max(0.001, min(0.999, theoretical_per_share))
-    notional_theoretical = shares_to_close * theoretical_per_share
 
-    close_price, bps = compute_close_price(
-        position.side, current_mid_yes, notional_theoretical, liquidity_usd
-    )
+    if at_resolution:
+        # Mercado resuelto: cobramos el valor exacto (1.0 o 0.0), sin slippage.
+        close_price = max(0.0, min(1.0, side_value))
+        bps = 0.0
+    else:
+        theoretical_per_share = max(0.001, min(0.999, side_value))
+        notional_theoretical = shares_to_close * theoretical_per_share
+        close_price, bps = compute_close_price(
+            position.side, current_mid_yes, notional_theoretical, liquidity_usd
+        )
     proceeds = shares_to_close * close_price
     fees = proceeds * (settings.fee_bps / 10_000.0)
     proceeds_net = proceeds - fees
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     fill = PaperFill(
         ts=now,
         signal_id=None,

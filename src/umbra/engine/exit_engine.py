@@ -25,9 +25,8 @@ Toda decisión se loggea con motivo. El "flatten" (kill-switch + DD halt) lo exp
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Iterable
 
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,6 +34,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from umbra.cache.book_cache import get_book as cache_get_book
 from umbra.config import settings
 from umbra.db.models import BookSnapshot, Market, Outcome, PaperPosition
+from umbra.edges.common import ema as edge_ema
+from umbra.edges.common import mid as edge_mid
 from umbra.edges.overreaction import detect as detect_overreaction
 from umbra.execution.paper import execute_close
 from umbra.features.loader import load_snapshots
@@ -149,7 +150,7 @@ async def decide_exit_for(
     pos: PaperPosition,
     portfolio_dd_pct: float,
 ) -> ExitDecision | None:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     age_h = (now - pos.opened_at).total_seconds() / 3600.0
 
     # T3: DD halt global se procesa en flatten_all aparte, pero respaldamos aquí.
@@ -192,7 +193,7 @@ async def decide_exit_for(
         return None  # no podemos decidir sin precio
     if observed_ts is not None:
         if observed_ts.tzinfo is None:
-            observed_ts = observed_ts.replace(tzinfo=timezone.utc)
+            observed_ts = observed_ts.replace(tzinfo=UTC)
         if (now - observed_ts).total_seconds() > settings.stale_book_max_age_sec:
             unrealized, pct = _unrealized_pnl(pos, mid_yes)
             return ExitDecision(
@@ -212,7 +213,7 @@ async def decide_exit_for(
     end_date = await _market_end_date(session, pos.market_id)
     if end_date is not None:
         if end_date.tzinfo is None:
-            end_date = end_date.replace(tzinfo=timezone.utc)
+            end_date = end_date.replace(tzinfo=UTC)
         hours_to_end = (end_date - now).total_seconds() / 3600.0
         if hours_to_end <= settings.exit_before_resolution_hours:
             return ExitDecision(
@@ -310,39 +311,33 @@ async def decide_exit_for(
     # T10: mean reversion target alcanzado → cerrar 50% (dejar runner)
     # Si el lado favorable se ha materializado (cruce de EMA), tomar parcial.
     if edge_now is None and snapshots:
-        # Reconstruimos EMA simple sobre últimos N mids (igual que edge):
-        try:
-            from umbra.edges.overreaction import _ema, _mid as _edge_mid  # type: ignore
-        except Exception:
-            _ema = None  # type: ignore
-            _edge_mid = None  # type: ignore
-        if _ema is not None and _edge_mid is not None:
-            mids = [m for m in (_edge_mid(s) for s in snapshots) if m is not None]
-            if len(mids) >= settings.overreaction_min_snapshots:
-                ema = _ema(mids[:-1], settings.ema_alpha)
-                last = mids[-1]
-                # BUY_NO se beneficia si el precio del lado YES baja hacia o bajo EMA
-                # BUY_YES se beneficia si el precio del lado YES sube hacia o sobre EMA
-                if pos.side == "BUY_NO" and last <= ema:
-                    return ExitDecision(
-                        pos.market_id,
-                        pos.side,
-                        "t10_mean_revert_done",
-                        0.5,
-                        mid_yes,
-                        pnl_pct,
-                        age_h,
-                    )
-                if pos.side == "BUY_YES" and last >= ema:
-                    return ExitDecision(
-                        pos.market_id,
-                        pos.side,
-                        "t10_mean_revert_done",
-                        0.5,
-                        mid_yes,
-                        pnl_pct,
-                        age_h,
-                    )
+        # Reconstruimos EMA simple sobre últimos N mids (igual que el edge):
+        mids = [m for m in (edge_mid(s) for s in snapshots) if m is not None]
+        if len(mids) >= settings.overreaction_min_snapshots:
+            ema_val = edge_ema(mids[:-1], settings.ema_alpha)
+            last = mids[-1]
+            # BUY_NO se beneficia si el precio del lado YES baja hacia o bajo EMA
+            # BUY_YES se beneficia si el precio del lado YES sube hacia o sobre EMA
+            if pos.side == "BUY_NO" and last <= ema_val:
+                return ExitDecision(
+                    pos.market_id,
+                    pos.side,
+                    "t10_mean_revert_done",
+                    0.5,
+                    mid_yes,
+                    pnl_pct,
+                    age_h,
+                )
+            if pos.side == "BUY_YES" and last >= ema_val:
+                return ExitDecision(
+                    pos.market_id,
+                    pos.side,
+                    "t10_mean_revert_done",
+                    0.5,
+                    mid_yes,
+                    pnl_pct,
+                    age_h,
+                )
 
     return None
 
@@ -400,6 +395,7 @@ async def evaluate_and_execute_exits(
             fraction=d.fraction,
             reason=d.reason,
             mode="sim",
+            at_resolution=d.reason == "t1_outcome_resolved",
         )
         decisions.append(d)
     return decisions

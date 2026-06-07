@@ -9,13 +9,12 @@ closed`. El cache por id(loop) evita ese problema.
 from __future__ import annotations
 
 import asyncio
-from typing import Dict
 
 from redis.asyncio import Redis, from_url
 
 from umbra.config import settings
 
-_clients: Dict[int, Redis] = {}
+_clients: dict[int, Redis] = {}
 
 
 def _loop_id() -> int:

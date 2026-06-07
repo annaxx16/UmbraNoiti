@@ -24,8 +24,10 @@ if sys.platform == "win32":
 
 from sqlalchemy import text  # noqa: E402
 
-from umbra.cache.redis_client import dispose as redis_dispose, get_redis  # noqa: E402
-from umbra.db.session import dispose as db_dispose, get_sessionmaker  # noqa: E402
+from umbra.cache.redis_client import dispose as redis_dispose  # noqa: E402
+from umbra.cache.redis_client import get_redis
+from umbra.db.session import dispose as db_dispose  # noqa: E402
+from umbra.db.session import get_sessionmaker
 from umbra.risk.engine import KILL_SWITCH_KEY  # noqa: E402
 
 

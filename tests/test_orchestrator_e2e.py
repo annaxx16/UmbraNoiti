@@ -6,11 +6,11 @@ verifica que se generó una Signal aceptada. Limpia al final.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 
 from umbra.db.models import BookSnapshot, Market, Signal
 from umbra.db.session import get_sessionmaker
@@ -48,7 +48,7 @@ async def test_orchestrator_emits_accepted_signal_on_synthetic_overreaction():
 
         # 12 snapshots con ruido ±0.001-0.002 alrededor de 0.30
         noise = [0, 0.001, -0.001, 0.002, -0.002, 0.001, -0.001, 0, 0.002, -0.001, 0.001, 0]
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         for i, n in enumerate(noise):
             p = 0.30 + n
             session.add(

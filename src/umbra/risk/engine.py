@@ -7,6 +7,7 @@ Orden de evaluación (corta circuita en el primer fallo):
  4. no-averaging-down (ya hay posición abierta en mismo market+side)
  5. cooldown post-exit (mismo mercado dentro de cooldown_minutes)
  6. liquidity / spread del snapshot actual
+ 6.5 time-to-resolution floor (rechaza mercados que resuelven en < N horas)
  7. min_edge / kelly > 0
  8. max_risk_per_trade_usd
  9. max_exposure_per_market_usd (incluye posición abierta)
@@ -20,8 +21,7 @@ de "ok" se persiste en Signal.reason para auditoría.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,9 +31,9 @@ from umbra.config import settings
 from umbra.db.models import (
     BookSnapshot,
     EquitySnapshot,
+    Market,
     PaperFill,
     PaperPosition,
-    Signal,
 )
 from umbra.logging import get_logger
 from umbra.risk.sizer import SizingResult
@@ -140,6 +140,13 @@ async def current_drawdown_pct(session: AsyncSession) -> float:
     return float(val) if val is not None else 0.0
 
 
+async def market_end_date(
+    session: AsyncSession, market_id: str
+) -> datetime | None:
+    stmt = select(Market.end_date).where(Market.condition_id == market_id)
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
 async def fresh_book(
     session: AsyncSession, market_id: str
 ) -> BookSnapshot | None:
@@ -198,7 +205,7 @@ async def check(
     # 5. Cooldown post-exit
     last_close = await last_close_ts_for_market(session, condition_id)
     if last_close is not None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         cooldown_until = last_close + timedelta(minutes=settings.cooldown_minutes)
         if now < cooldown_until:
             return RiskDecision(
@@ -209,7 +216,7 @@ async def check(
     book = await fresh_book(session, condition_id)
     if book is None:
         return RiskDecision(False, "no_book_snapshot", 0.0, 0.0)
-    book_age = (datetime.now(timezone.utc) - book.ts).total_seconds()
+    book_age = (datetime.now(UTC) - book.ts).total_seconds()
     if book_age > settings.stale_book_max_age_sec:
         return RiskDecision(False, f"stale_book age={book_age:.0f}s", 0.0, 0.0)
     if book.spread is not None and float(book.spread) > settings.max_spread_for_entry:
@@ -227,6 +234,21 @@ async def check(
             0.0,
             0.0,
         )
+
+    # 6.5 Time-to-resolution floor: no entrar en mercados a punto de resolver
+    # (el salto a 0/1 nos arrolla y el edge de mean-reversion no tiene margen).
+    end_date = await market_end_date(session, condition_id)
+    if end_date is not None:
+        if end_date.tzinfo is None:
+            end_date = end_date.replace(tzinfo=UTC)
+        hours_to_res = (end_date - datetime.now(UTC)).total_seconds() / 3600.0
+        if hours_to_res < settings.max_time_to_resolution_hours_floor:
+            return RiskDecision(
+                False,
+                f"too_close_to_resolution {hours_to_res:.2f}h",
+                0.0,
+                0.0,
+            )
 
     # 7. Min edge / Kelly válido
     if edge_value < settings.min_edge:

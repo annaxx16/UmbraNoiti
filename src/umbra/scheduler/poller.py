@@ -5,7 +5,7 @@ desde Gamma y lo persiste en book_snapshots.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -29,7 +29,7 @@ def _dec(v: float | None) -> Decimal | None:
 def _to_snapshot(condition_id: str, m: GammaMarket) -> BookSnapshot:
     return BookSnapshot(
         market_id=condition_id,
-        ts=datetime.now(timezone.utc),
+        ts=datetime.now(UTC),
         best_bid=_dec(m.best_bid),
         best_ask=_dec(m.best_ask),
         last_trade_price=_dec(m.last_trade_price),
@@ -55,20 +55,39 @@ async def poll_once() -> int:
 
     written = 0
     fetched: list[tuple[str, GammaMarket]] = []
+
+    # 1) Fetch en batch (1 request por chunk en vez de 1 por mercado),
+    #    con fallback individual para los IDs que no vuelvan en el batch.
     async with GammaClient(base_url=settings.polymarket_gamma_url) as client:
-        async with sm() as session:
-            for cid in condition_ids:
-                try:
-                    market = await client.get_market_by_condition_id(cid)
-                except Exception as exc:
-                    log.warning("poller.fetch_failed", condition_id=cid, error=repr(exc))
-                    continue
-                if market is None:
-                    continue
-                session.add(_to_snapshot(cid, market))
-                fetched.append((cid, market))
+        try:
+            markets = await client.get_markets_by_condition_ids(condition_ids)
+        except Exception as exc:
+            log.warning("poller.batch_fetch_failed", error=repr(exc))
+            markets = {}
+        for cid in (c for c in condition_ids if c not in markets):
+            try:
+                m = await client.get_market_by_condition_id(cid)
+            except Exception as exc:
+                log.warning("poller.fetch_failed", condition_id=cid, error=repr(exc))
+                continue
+            if m is not None:
+                markets[cid] = m
+
+    # 2) Persistir cada snapshot en su propio SAVEPOINT: un fallo de DB en un
+    #    mercado no envenena la transacción ni tira el tick completo.
+    async with sm() as session:
+        for cid in condition_ids:
+            m = markets.get(cid)
+            if m is None:
+                continue
+            try:
+                async with session.begin_nested():
+                    session.add(_to_snapshot(cid, m))
+                fetched.append((cid, m))
                 written += 1
-            await session.commit()
+            except Exception as exc:
+                log.warning("poller.persist_failed", condition_id=cid, error=repr(exc))
+        await session.commit()
 
     cached = 0
     for cid, m in fetched:
@@ -93,8 +112,10 @@ async def poll_once() -> int:
     async with sm() as session:
         for cid, _ in fetched:
             try:
-                sig = await evaluate_market(session, cid)
-                if sig is not None and sig.accepted:
+                async with session.begin_nested():
+                    sig = await evaluate_market(session, cid)
+                    accepted = sig is not None and sig.accepted
+                if accepted:
                     signals_emitted += 1
             except Exception as exc:
                 log.warning(
@@ -120,5 +141,5 @@ async def poller_loop(stop_event: asyncio.Event) -> None:
             log.error("poller.tick_failed", error=repr(exc))
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=settings.poll_interval_sec)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             continue
