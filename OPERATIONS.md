@@ -20,6 +20,64 @@ Después abrir `http://localhost:8501` en el navegador.
 
 ---
 
+## Despliegue con Docker (recomendado para servidor)
+
+Todo el stack (Postgres + Redis + API/jobs + dashboard) corre con un solo comando.
+Requisitos en la máquina destino: Docker Engine + plugin compose (v2.24+).
+
+```bash
+# 1. Subir el proyecto (git clone o rsync) y entrar al directorio
+# 2. Configurar secretos (opcional pero recomendado):
+cp .env.example .env
+#    - ADMIN_TOKEN: python3 -c "import secrets;print(secrets.token_urlsafe(32))"
+#    - MODE=sim (default) — no tocar hasta validar el edge
+#    NO toques DATABASE_URL/REDIS_URL: el compose los inyecta apuntando a sus servicios.
+
+# 3. Construir y arrancar todo
+docker compose up -d --build
+
+# 4. Verificar
+docker compose ps                       # los 4 servicios "healthy"/"running"
+curl -s http://127.0.0.1:8000/health    # {"status": "ok"}
+docker compose logs -f app              # logs JSON del bot
+```
+
+Qué hace el arranque: el contenedor `app` espera a que Postgres/Redis estén
+healthy, aplica `alembic upgrade head` automáticamente (ver
+`docker/entrypoint.sh`) y levanta la API con todos los background loops
+(scanner, poller, exits, equity, outcomes, supervisor). El dashboard espera a
+que la API esté healthy.
+
+**Seguridad por defecto**: todos los puertos (5432, 6379, 8000, 8501) están
+bindeados a `127.0.0.1` del host — nada queda expuesto a internet. Para ver el
+dashboard desde tu máquina:
+
+```bash
+ssh -L 8501:localhost:8501 -L 8000:localhost:8000 usuario@servidor
+# luego abrir http://localhost:8501
+```
+
+**Operación diaria**:
+
+```bash
+docker compose logs -f app                  # seguir logs
+docker compose restart app                  # reiniciar solo el bot
+docker compose down                         # parar todo (los datos persisten en volúmenes)
+docker compose down -v                      # ⚠️ parar Y BORRAR datos (pierdes los snapshots)
+docker compose up -d --build                # redeploy tras cambios de código
+```
+
+**Backup de datos** (los snapshots acumulados son el activo crítico — sin ellos
+no hay `FINDINGS_W1.md`):
+
+```bash
+docker exec umbra_postgres pg_dump -U umbra umbra | gzip > umbra_$(date +%F).sql.gz
+```
+
+Ponlo en un cron diario en el servidor.
+
+---
+
 ## Estado actual del sistema
 
 - **Modo**: `sim` (no toca dinero real, jamás)
